@@ -36,6 +36,7 @@ from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Request, Response
 
 from exness import (
+    APIError,
     AsyncExnessClient,
     Credentials,
     ExnessError,
@@ -46,7 +47,7 @@ from exness import (
     TradingStreamGap,
     UnknownOutcomeError,
 )
-from exness.events import HmrSnapshot, HmrUpdate
+from exness.events import HmrSnapshot, HmrUpdate, InstrumentEvent
 from exness.models import AckResponse, Tick
 from exness.requests import OpenPositionRequest
 from exness.trading import TradingEvent, TradingSnapshotEvent, TransactionEvent
@@ -84,8 +85,14 @@ PEER_TIMEOUT = 15
 BUILD_TIMEOUT = 120
 MAX_ORDER_BODY = 1024
 STATUS_FIXTURES = ("operation_pending.json", "operation_confirmed.json")
+RATE_LIMIT_RETRY_AFTER = "7"
+# Leave enough time for an erroneous retry that honors Retry-After to reach the fixture.
+RATE_LIMIT_WAIT_TIMEOUT = 10
+ACKNOWLEDGED_OPEN_SCENARIOS = (Scenario.ACKNOWLEDGED_OPEN, Scenario.ACKNOWLEDGED_OPEN_RATE_LIMITED)
+WRITE_SCENARIOS = (Scenario.LOST_ACK, Scenario.LOST_ACK_RECOVERY, *ACKNOWLEDGED_OPEN_SCENARIOS)
 HMR_SCENARIOS = (Scenario.HMR_RECOVERY, Scenario.HMR_MISSING_SNAPSHOT)
 TRADING_RECONNECT_SCENARIOS = (Scenario.TRADING_RECOVERY, Scenario.TRADING_MISSING_SNAPSHOT)
+RECONNECT_SCENARIOS = (*TRADING_RECONNECT_SCENARIOS, *HMR_SCENARIOS, Scenario.INSTRUMENT_RECOVERY)
 
 
 class CheckError(Exception):
@@ -110,7 +117,7 @@ class WireTranscript:
 
     @property
     def expected_connections(self) -> int:
-        return 2 if self.scenario in (*TRADING_RECONNECT_SCENARIOS, *HMR_SCENARIOS) else 1
+        return 2 if self.scenario in RECONNECT_SCENARIOS else 1
 
 
 class FixtureServer:
@@ -131,6 +138,9 @@ class FixtureServer:
         self.hmr_snapshot = (FIXTURES / "hmr_snapshot.json").read_text(encoding="utf-8")
         self.hmr_empty_snapshot = (FIXTURES / "hmr_empty_snapshot.json").read_text(encoding="utf-8")
         self.hmr_update = (FIXTURES / "hmr_update.json").read_text(encoding="utf-8")
+        self.instrument_new = (FIXTURES / "instrument_new.json").read_text(encoding="utf-8")
+        self.instrument_upd = (FIXTURES / "instrument_upd.json").read_text(encoding="utf-8")
+        self.instrument_del = (FIXTURES / "instrument_del.json").read_text(encoding="utf-8")
         replacement = json.loads(self.snapshot)
         replacement["payload"]["account_state"]["balance"] = "12345678901234567790.113456789"
         self.replacement_snapshot = json.dumps(replacement)
@@ -250,6 +260,14 @@ class FixtureServer:
                 await ws.send(self.hmr_update)
                 if wire.scenario is Scenario.HMR_RECOVERY:
                     await ws.close(code=1000)
+        elif wire.scenario is Scenario.INSTRUMENT_RECOVERY:
+            if len(wire.subscriptions) == 1:
+                await ws.send(self.instrument_new)
+                await ws.close(code=1012)
+            else:
+                await ws.send(self.instrument_upd)
+                await ws.send(self.instrument_del)
+                await ws.close(code=1000)
         elif len(wire.subscriptions) == 1:
             await ws.send(self.snapshot)
             await ws.send(self.partial_close)
@@ -299,7 +317,7 @@ class WriteWire:
 
     @property
     def key(self) -> str:
-        return ACKNOWLEDGED_OPEN_KEY if self.scenario is Scenario.ACKNOWLEDGED_OPEN else WRITE_KEY
+        return ACKNOWLEDGED_OPEN_KEY if self.scenario in ACKNOWLEDGED_OPEN_SCENARIOS else WRITE_KEY
 
 
 def acknowledged_response(fixture: str) -> dict[str, object]:
@@ -350,7 +368,7 @@ class WriteHandler(BaseHTTPRequestHandler):
             if target == DISCOVERY_PATH:
                 if wire.paths or wire.post_count:
                     raise CheckError("unexpected discovery request")
-            elif wire.scenario is not Scenario.ACKNOWLEDGED_OPEN:
+            elif wire.scenario not in ACKNOWLEDGED_OPEN_SCENARIOS:
                 raise CheckError("unexpected discovery request")
             elif target != OPERATION_STATUS_PATH:
                 raise CheckError("unexpected operation status target")
@@ -369,6 +387,15 @@ class WriteHandler(BaseHTTPRequestHandler):
                     "access_point": self.server.origin,
                     "account_id": ACCOUNT,
                 }
+            elif wire.scenario is Scenario.ACKNOWLEDGED_OPEN_RATE_LIMITED and wire.status_responses:
+                status = HTTPStatus.TOO_MANY_REQUESTS
+                wire.status_responses.append(status)
+                self.send_json(
+                    status,
+                    {"code": 3015, "error_message": "REQUEST_RATE_LIMIT"},
+                    retry_after=RATE_LIMIT_RETRY_AFTER,
+                )
+                return
             else:
                 response = acknowledged_response(STATUS_FIXTURES[len(wire.status_responses)])
                 wire.status_responses.append(response["status"])
@@ -378,12 +405,16 @@ class WriteHandler(BaseHTTPRequestHandler):
         except OSError:
             wire.failure = wire.failure or "GET response did not complete"
 
-    def send_json(self, status: HTTPStatus, response: dict[str, object]) -> None:
+    def send_json(
+        self, status: HTTPStatus, response: dict[str, object], *, retry_after: str | None = None
+    ) -> None:
         body = json.dumps(response).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Connection", "close")
+        if retry_after is not None:
+            self.send_header("Retry-After", retry_after)
         self.end_headers()
         self.wfile.write(body)
 
@@ -433,7 +464,7 @@ class WriteHandler(BaseHTTPRequestHandler):
                 "idempotency_key": wire.key,
                 "acknowledgement_sent": False,
             }
-            if wire.scenario is Scenario.ACKNOWLEDGED_OPEN:
+            if wire.scenario in ACKNOWLEDGED_OPEN_SCENARIOS:
                 self.send_json(HTTPStatus.ACCEPTED, acknowledged_response("ack_accepted.json"))
                 wire.receipt["acknowledgement_sent"] = True
         except CheckError as error:
@@ -550,8 +581,10 @@ async def run_python(
                 return await run_python_trading(client, tls, scenario)
             if scenario in HMR_SCENARIOS:
                 return await run_python_hmr(client, tls, scenario)
-            if scenario is Scenario.ACKNOWLEDGED_OPEN:
-                return await run_python_acknowledged_open(client)
+            if scenario is Scenario.INSTRUMENT_RECOVERY:
+                return await run_python_instruments(client, tls)
+            if scenario in ACKNOWLEDGED_OPEN_SCENARIOS:
+                return await run_python_acknowledged_open(client, scenario)
             error = await submit_lost_ack(client)
         report: dict[str, object] = {
             "outcome": {
@@ -610,21 +643,39 @@ async def submit_lost_ack(client: AsyncExnessClient) -> UnknownOutcomeError:
     raise CheckError("expected UnknownOutcomeError after losing the acknowledgement")
 
 
-async def run_python_acknowledged_open(client: AsyncExnessClient) -> dict[str, object]:
+async def run_python_acknowledged_open(
+    client: AsyncExnessClient, scenario: Scenario
+) -> dict[str, object]:
     ack = await submit_open_position(client, ACKNOWLEDGED_OPEN_KEY)
     reference = OperationReference.from_ack(ack, client_request_id=ACKNOWLEDGED_OPEN_KEY)
-    result = await client.wait_operation(reference, timeout=IO_TIMEOUT, poll_interval=0.01)
+    rate_limited = scenario is Scenario.ACKNOWLEDGED_OPEN_RATE_LIMITED
+    timeout = RATE_LIMIT_WAIT_TIMEOUT if rate_limited else IO_TIMEOUT
+    outcome: dict[str, object]
+    try:
+        result = await client.wait_operation(reference, timeout=timeout, poll_interval=0.01)
+    except APIError as error:
+        if not rate_limited:
+            raise
+        outcome = {
+            "error": "APIError",
+            "status_code": error.status_code,
+            "retry_after": error.retry_after,
+        }
+    else:
+        if rate_limited:
+            raise CheckError("expected APIError while waiting for open-position confirmation")
+        outcome = {
+            "status": result.status,
+            "operation_id": result.operation_id,
+            "client_request_id": result.client_request_id,
+        }
     return {
         "ack": {
             "status": ack.status,
             "operation_id": ack.operation_id,
             "client_request_id": ack.client_request_id,
         },
-        "outcome": {
-            "status": result.status,
-            "operation_id": result.operation_id,
-            "client_request_id": result.client_request_id,
-        },
+        "outcome": outcome,
     }
 
 
@@ -729,6 +780,45 @@ async def run_python_hmr(
                 raise CheckError("unexpected HMR protocol error") from None
             outcome = "ProtocolError"
     return {"events": events, "outcome": outcome}
+
+
+async def run_python_instruments(
+    client: AsyncExnessClient, tls: ssl.SSLContext
+) -> dict[str, object]:
+    options = ServerStreamOptions(
+        open_timeout=IO_TIMEOUT,
+        # A normal close must stop the stream with another reconnect available.
+        max_reconnects=2,
+        reconnect_delay=0.01,
+    )
+    events: list[dict[str, object]] = []
+    async with aclosing(
+        client.stream_instruments([INSTRUMENT], options=options, ssl_context=tls)
+    ) as stream:
+        async for event in stream:
+            if isinstance(event, InstrumentEvent):
+                payload = event.payload
+                volume_min = payload.volume_min
+                events.append(
+                    {
+                        "kind": "instrument",
+                        "event_type": event.event_type,
+                        "action": event.action,
+                        "instrument": payload.instrument,
+                        "point_digits": payload.point_digits,
+                        "trade_mode": payload.trade_mode,
+                        "volume_min": format(volume_min, "f") if volume_min is not None else None,
+                    }
+                )
+            else:
+                events.append(
+                    {
+                        "kind": "gap",
+                        "reconnect_attempt": event.reconnect_attempt,
+                        "close_code": event.close_code,
+                    }
+                )
+    return {"events": events, "outcome": "normal_close"}
 
 
 async def run_python_lost_ack_recovery(
@@ -845,7 +935,7 @@ async def run_go(
             fields = {"accounts", "tick", "error"}
         case Scenario.LOST_ACK:
             fields = {"outcome"}
-        case Scenario.ACKNOWLEDGED_OPEN:
+        case Scenario.ACKNOWLEDGED_OPEN | Scenario.ACKNOWLEDGED_OPEN_RATE_LIMITED:
             fields = {"ack", "outcome"}
         case Scenario.ORDERS_HISTORY_REPEATED_CURSOR:
             fields = {"order_ids", "outcome"}
@@ -901,7 +991,7 @@ async def observe(
             "post_count": write.post_count,
             "receipt": write.receipt,
         }
-        if scenario is Scenario.ACKNOWLEDGED_OPEN:
+        if scenario in ACKNOWLEDGED_OPEN_SCENARIOS:
             result["status_responses"] = write.status_responses
     if stream is not None:
         if scenario is Scenario.ORDERS_HISTORY_REPEATED_CURSOR:
@@ -938,11 +1028,7 @@ async def compare_clients(binary: Path, directory: Path) -> dict[str, object]:
             thread.start()
             try:
                 for scenario in Scenario:
-                    writes = scenario in (
-                        Scenario.LOST_ACK,
-                        Scenario.LOST_ACK_RECOVERY,
-                        Scenario.ACKNOWLEDGED_OPEN,
-                    )
+                    writes = scenario in WRITE_SCENARIOS
                     stream = (
                         script if not writes or scenario is Scenario.LOST_ACK_RECOVERY else None
                     )

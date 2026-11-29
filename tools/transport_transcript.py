@@ -46,9 +46,11 @@ class Scenario(StrEnum):
     LOST_ACK = "lost_ack"
     LOST_ACK_RECOVERY = "lost_ack_recovery"
     ACKNOWLEDGED_OPEN = "acknowledged_open"
+    ACKNOWLEDGED_OPEN_RATE_LIMITED = "acknowledged_open_rate_limited"
     HMR_RECOVERY = "hmr_recovery"
     HMR_MISSING_SNAPSHOT = "hmr_missing_snapshot"
     ORDERS_HISTORY_REPEATED_CURSOR = "orders_history_repeated_cursor"
+    INSTRUMENT_RECOVERY = "instrument_recovery"
 
 
 EXPECTED_TICKS = {
@@ -80,6 +82,14 @@ HMR_WIRE = {
         {"event": "hmr", "instruments": ["EURUSD"]},
         {"event": "hmr", "instruments": ["EURUSD"]},
     ],
+}
+INSTRUMENT_OBSERVATION = {
+    "kind": "instrument",
+    "event_type": "instrument_event",
+    "instrument": "EURUSD",
+    "point_digits": 5,
+    "trade_mode": "enabled",
+    "volume_min": "0.01",
 }
 HMR_PERIODIC = {
     "period_id": "702",
@@ -127,6 +137,20 @@ LOST_ACK_WIRE = {
         "path": POSITIONS_PATH,
         "account_id": ACCOUNT,
         "idempotency_key": WRITE_KEY,
+    },
+}
+ACKNOWLEDGED_OPEN_WIRE = {
+    "paths": [DISCOVERY_PATH, POSITIONS_PATH, OPERATION_STATUS_PATH, OPERATION_STATUS_PATH],
+    "post_count": 1,
+    "receipt": {
+        **OPEN_RECEIPT,
+        "idempotency_key": ACKNOWLEDGED_OPEN_KEY,
+        "acknowledgement_sent": True,
+    },
+    "ack": {
+        "status": "accepted",
+        "operation_id": "000789",
+        "client_request_id": ACKNOWLEDGED_OPEN_KEY,
     },
 }
 EXPECTED: dict[Scenario, dict[str, object]] = {
@@ -177,6 +201,20 @@ EXPECTED: dict[Scenario, dict[str, object]] = {
         "events": HMR_START,
         "outcome": "ProtocolError",
     },
+    Scenario.INSTRUMENT_RECOVERY: {
+        "paths": [DISCOVERY_PATH, TRADING_PATH, TRADING_PATH],
+        "subscriptions": [
+            {"event": "instruments", "instruments": ["EURUSD"]},
+            {"event": "instruments", "instruments": ["EURUSD"]},
+        ],
+        "events": [
+            {**INSTRUMENT_OBSERVATION, "action": "new"},
+            {"kind": "gap", "reconnect_attempt": 1, "close_code": 1012},
+            {**INSTRUMENT_OBSERVATION, "action": "upd"},
+            {**INSTRUMENT_OBSERVATION, "action": "del"},
+        ],
+        "outcome": "normal_close",
+    },
     Scenario.LOST_ACK: LOST_ACK_WIRE,
     Scenario.LOST_ACK_RECOVERY: {
         **LOST_ACK_WIRE,
@@ -198,24 +236,18 @@ EXPECTED: dict[Scenario, dict[str, object]] = {
         ],
     },
     Scenario.ACKNOWLEDGED_OPEN: {
-        "paths": [DISCOVERY_PATH, POSITIONS_PATH, OPERATION_STATUS_PATH, OPERATION_STATUS_PATH],
-        "post_count": 1,
-        "receipt": {
-            **OPEN_RECEIPT,
-            "idempotency_key": ACKNOWLEDGED_OPEN_KEY,
-            "acknowledgement_sent": True,
-        },
+        **ACKNOWLEDGED_OPEN_WIRE,
         "status_responses": ["pending", "confirmed"],
-        "ack": {
-            "status": "accepted",
-            "operation_id": "000789",
-            "client_request_id": ACKNOWLEDGED_OPEN_KEY,
-        },
         "outcome": {
             "status": "confirmed",
             "operation_id": "000789",
             "client_request_id": ACKNOWLEDGED_OPEN_KEY,
         },
+    },
+    Scenario.ACKNOWLEDGED_OPEN_RATE_LIMITED: {
+        **ACKNOWLEDGED_OPEN_WIRE,
+        "status_responses": ["pending", 429],
+        "outcome": {"error": "APIError", "status_code": 429, "retry_after": "7"},
     },
 }
 
