@@ -54,7 +54,8 @@ ambiguity and the request-selected validation approach are documented in
 
 - Dedicated typed subscriptions share transport limits, signed handshakes, opt-in
   reconnects and explicit gaps. Instrument lists are copied and validated locally.
-- Instrument selection supports exactly ["all"]; HMR uses explicit names only.
+- `stream_instruments` accepts a nonempty list of explicit instrument names or
+  exactly `["all"]`. `stream_hmr` accepts only explicit instrument names.
 - HMR requires a fresh snapshot on every connection and supports empty/replacement
   snapshots and deltas. Schedule strings remain unchanged without inferred timezone.
 - Account and instrument streams have no initial snapshot; recovery limitations
