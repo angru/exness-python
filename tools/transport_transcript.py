@@ -51,6 +51,7 @@ class Scenario(StrEnum):
     HMR_MISSING_SNAPSHOT = "hmr_missing_snapshot"
     ORDERS_HISTORY_REPEATED_CURSOR = "orders_history_repeated_cursor"
     INSTRUMENT_RECOVERY = "instrument_recovery"
+    ACCOUNT_STATE_RECOVERY = "account_state_recovery"
 
 
 EXPECTED_TICKS = {
@@ -90,6 +91,13 @@ INSTRUMENT_OBSERVATION = {
     "point_digits": 5,
     "trade_mode": "enabled",
     "volume_min": "0.01",
+}
+ACCOUNT_STATE_OBSERVATION = {
+    "kind": "account_state",
+    "event_type": "account_state_event",
+    "balance": "12345678901234567890.123456789",
+    "equity": "100.00",
+    "used_margin": "0.00",
 }
 HMR_PERIODIC = {
     "period_id": "702",
@@ -212,6 +220,16 @@ EXPECTED: dict[Scenario, dict[str, object]] = {
             {"kind": "gap", "reconnect_attempt": 1, "close_code": 1012},
             {**INSTRUMENT_OBSERVATION, "action": "upd"},
             {**INSTRUMENT_OBSERVATION, "action": "del"},
+        ],
+        "outcome": "normal_close",
+    },
+    Scenario.ACCOUNT_STATE_RECOVERY: {
+        "paths": [DISCOVERY_PATH, TRADING_PATH, TRADING_PATH],
+        "subscriptions": [{"event": "account_state"}, {"event": "account_state"}],
+        "events": [
+            ACCOUNT_STATE_OBSERVATION,
+            {"kind": "gap", "reconnect_attempt": 1, "close_code": 1012},
+            {**ACCOUNT_STATE_OBSERVATION, "equity": "100.000000000000000001"},
         ],
         "outcome": "normal_close",
     },
