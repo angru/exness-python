@@ -108,6 +108,7 @@ verify the synthetic signature against the received request target.
 | `hmr_recovery` | A nonempty HMR snapshot, one gap for close `1012`, a fresh snapshot with an empty `periods` list, and a valid HMR update. Close `1000` ends the stream normally. |
 | `hmr_missing_snapshot` | The same initial HMR snapshot and gap. The second connection starts with the identical valid update, yielding the missing-snapshot `ProtocolError`. Neither client yields the update or makes a third connection, with one reconnect still available. |
 | `instrument_recovery` | A new EURUSD event, one gap for close `1012`, an ordinary update as the first event after resubscription, and a deletion. Close `1000` ends the stream with one reconnect still available. |
+| `account_state_recovery` | An account-state event, one gap for attempt 1 after close `1012`, then an ordinary account-state event with changed equity immediately after resubscription. Close `1000` ends the stream with one reconnect still available. |
 | `lost_ack` | Signed discovery, then one signed open-position POST for EURUSD, buy, volume `0.01`. The fixture reads the complete bounded body and closes the connection without sending an HTTP response. Both SDKs return `UnknownOutcomeError` with the original synthetic idempotency key, account, method and path. |
 | `lost_ack_recovery` | Each client submits one open-position POST and uses the key preserved by `UnknownOutcomeError` to correlate a terminal result from a fresh transactions subscription. The snapshot leaves the result unset, the foreign success is ignored, and the matching rejection is selected. |
 | `acknowledged_open` | After signed discovery, one verified open-position POST receives HTTP 202 with the caller key and an operation ID. The same client builds a reference from that ACK and waits for confirmation with two signed status reads. |
@@ -142,6 +143,13 @@ The instrument scenario reuses `instrument_new`, `instrument_upd` and
 `instrument_del` and sends no initial snapshot on either connection. The check
 compares the gap attempt and close code, event type, action, instrument identity,
 point digits, trade mode and minimum volume as a decimal string.
+
+The account-state scenario uses `account_state_subscription.json` for both
+subscriptions, with a different nonempty request ID on each connection. It sends
+`account_state_event.json` first and changes only equity from `100.00` to
+`100.000000000000000001` on reconnect. Both frames are tested against the pinned
+`WSAccountStateEvent` schema. The transcripts compare exact decimal strings for
+balance, equity and used margin.
 
 For `lost_ack`, the fixture verifies the Ed25519 signature against the received
 method, raw request target, exact body hash and idempotency header. It checks the

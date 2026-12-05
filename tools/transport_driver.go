@@ -108,6 +108,8 @@ func run(origin, certPath, vectorPath, scenario, streamOrigin string) error {
 		return runHMR(ctx, client, 2)
 	case "instrument_recovery":
 		return runInstruments(ctx, client)
+	case "account_state_recovery":
+		return runAccountState(ctx, client)
 	case "acknowledged_open", "acknowledged_open_rate_limited":
 		return runAcknowledgedOpen(ctx, client, scenario == "acknowledged_open_rate_limited")
 	case "lost_ack", "lost_ack_recovery":
@@ -482,6 +484,43 @@ func runInstruments(ctx context.Context, client *exness.Client) error {
 	}
 	if ctx.Err() != nil {
 		return errors.New("instrument scenario timed out")
+	}
+	return json.NewEncoder(os.Stdout).Encode(report)
+}
+
+func runAccountState(ctx context.Context, client *exness.Client) error {
+	options := exness.ServerStreamOptions{
+		OpenTimeout:    3 * time.Second,
+		MaxReconnects:  2, // A normal close must stop while a reconnect is still available.
+		ReconnectDelay: 10 * time.Millisecond,
+	}
+	report := streamTranscript{Events: []map[string]any{}, Outcome: "normal_close"}
+	for event, err := range client.StreamAccountState(ctx, options) {
+		if err != nil {
+			return errors.New("unexpected account-state stream error")
+		}
+		switch {
+		case event.AccountState != nil && event.Gap == nil:
+			state := event.AccountState.Payload.AccountState
+			report.Events = append(report.Events, map[string]any{
+				"kind":        "account_state",
+				"event_type":  event.AccountState.EventType,
+				"balance":     state.Balance,
+				"equity":      state.Equity,
+				"used_margin": state.UsedMargin,
+			})
+		case event.Gap != nil && event.AccountState == nil:
+			report.Events = append(report.Events, map[string]any{
+				"kind":              "gap",
+				"reconnect_attempt": event.Gap.ReconnectAttempt,
+				"close_code":        event.Gap.CloseCode,
+			})
+		default:
+			return errors.New("unexpected account-state stream event")
+		}
+	}
+	if ctx.Err() != nil {
+		return errors.New("account-state scenario timed out")
 	}
 	return json.NewEncoder(os.Stdout).Encode(report)
 }

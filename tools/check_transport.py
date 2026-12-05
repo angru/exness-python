@@ -47,7 +47,7 @@ from exness import (
     TradingStreamGap,
     UnknownOutcomeError,
 )
-from exness.events import HmrSnapshot, HmrUpdate, InstrumentEvent
+from exness.events import AccountStateEvent, HmrSnapshot, HmrUpdate, InstrumentEvent
 from exness.models import AckResponse, Tick
 from exness.requests import OpenPositionRequest
 from exness.trading import TradingEvent, TradingSnapshotEvent, TransactionEvent
@@ -92,7 +92,12 @@ ACKNOWLEDGED_OPEN_SCENARIOS = (Scenario.ACKNOWLEDGED_OPEN, Scenario.ACKNOWLEDGED
 WRITE_SCENARIOS = (Scenario.LOST_ACK, Scenario.LOST_ACK_RECOVERY, *ACKNOWLEDGED_OPEN_SCENARIOS)
 HMR_SCENARIOS = (Scenario.HMR_RECOVERY, Scenario.HMR_MISSING_SNAPSHOT)
 TRADING_RECONNECT_SCENARIOS = (Scenario.TRADING_RECOVERY, Scenario.TRADING_MISSING_SNAPSHOT)
-RECONNECT_SCENARIOS = (*TRADING_RECONNECT_SCENARIOS, *HMR_SCENARIOS, Scenario.INSTRUMENT_RECOVERY)
+RECONNECT_SCENARIOS = (
+    *TRADING_RECONNECT_SCENARIOS,
+    *HMR_SCENARIOS,
+    Scenario.INSTRUMENT_RECOVERY,
+    Scenario.ACCOUNT_STATE_RECOVERY,
+)
 
 
 class CheckError(Exception):
@@ -141,6 +146,13 @@ class FixtureServer:
         self.instrument_new = (FIXTURES / "instrument_new.json").read_text(encoding="utf-8")
         self.instrument_upd = (FIXTURES / "instrument_upd.json").read_text(encoding="utf-8")
         self.instrument_del = (FIXTURES / "instrument_del.json").read_text(encoding="utf-8")
+        self.account_state_subscription = json.loads(
+            (FIXTURES / "account_state_subscription.json").read_text(encoding="utf-8")
+        )["subscribe"]
+        self.account_state = (FIXTURES / "account_state_event.json").read_text(encoding="utf-8")
+        changed_state = json.loads(self.account_state)
+        changed_state["payload"]["account_state"]["equity"] = "100.000000000000000001"
+        self.changed_account_state = json.dumps(changed_state)
         replacement = json.loads(self.snapshot)
         replacement["payload"]["account_state"]["balance"] = "12345678901234567790.113456789"
         self.replacement_snapshot = json.dumps(replacement)
@@ -229,6 +241,11 @@ class FixtureServer:
                     raise CheckError("invalid subscription envelope")
                 if request["id"] in wire.subscription_ids:
                     raise CheckError("reused subscription ID")
+                if (
+                    wire.scenario is Scenario.ACCOUNT_STATE_RECOVERY
+                    and request["subscribe"] != self.account_state_subscription
+                ):
+                    raise CheckError("unexpected account-state subscription")
                 wire.subscription_ids.add(request["id"])
                 wire.subscriptions.append(request["subscribe"])
                 await self.exchange(ws, wire)
@@ -260,6 +277,13 @@ class FixtureServer:
                 await ws.send(self.hmr_update)
                 if wire.scenario is Scenario.HMR_RECOVERY:
                     await ws.close(code=1000)
+        elif wire.scenario is Scenario.ACCOUNT_STATE_RECOVERY:
+            if len(wire.subscriptions) == 1:
+                await ws.send(self.account_state)
+                await ws.close(code=1012)
+            else:
+                await ws.send(self.changed_account_state)
+                await ws.close(code=1000)
         elif wire.scenario is Scenario.INSTRUMENT_RECOVERY:
             if len(wire.subscriptions) == 1:
                 await ws.send(self.instrument_new)
@@ -583,6 +607,8 @@ async def run_python(
                 return await run_python_hmr(client, tls, scenario)
             if scenario is Scenario.INSTRUMENT_RECOVERY:
                 return await run_python_instruments(client, tls)
+            if scenario is Scenario.ACCOUNT_STATE_RECOVERY:
+                return await run_python_account_state(client, tls)
             if scenario in ACKNOWLEDGED_OPEN_SCENARIOS:
                 return await run_python_acknowledged_open(client, scenario)
             error = await submit_lost_ack(client)
@@ -808,6 +834,40 @@ async def run_python_instruments(
                         "point_digits": payload.point_digits,
                         "trade_mode": payload.trade_mode,
                         "volume_min": format(volume_min, "f") if volume_min is not None else None,
+                    }
+                )
+            else:
+                events.append(
+                    {
+                        "kind": "gap",
+                        "reconnect_attempt": event.reconnect_attempt,
+                        "close_code": event.close_code,
+                    }
+                )
+    return {"events": events, "outcome": "normal_close"}
+
+
+async def run_python_account_state(
+    client: AsyncExnessClient, tls: ssl.SSLContext
+) -> dict[str, object]:
+    options = ServerStreamOptions(
+        open_timeout=IO_TIMEOUT,
+        # A normal close must stop the stream with another reconnect available.
+        max_reconnects=2,
+        reconnect_delay=0.01,
+    )
+    events: list[dict[str, object]] = []
+    async with aclosing(client.stream_account_state(options=options, ssl_context=tls)) as stream:
+        async for event in stream:
+            if isinstance(event, AccountStateEvent):
+                state = event.payload.account_state
+                events.append(
+                    {
+                        "kind": "account_state",
+                        "event_type": event.event_type,
+                        "balance": format(state.balance, "f"),
+                        "equity": format(state.equity, "f"),
+                        "used_margin": format(state.used_margin, "f"),
                     }
                 )
             else:
