@@ -47,6 +47,20 @@ def test_recovery_rejects_stale_snapshot_even_when_peers_agree() -> None:
         compare_transcripts(scenario, wrong, wrong)
 
 
+def test_account_state_recovery_rejects_stale_equity_even_when_peers_agree() -> None:
+    scenario = Scenario.ACCOUNT_STATE_RECOVERY
+    expected = EXPECTED[scenario]
+    wrong = copy.deepcopy(expected)
+    events = cast(list[dict[str, object]], wrong["events"])
+    events[2]["equity"] = events[0]["equity"]
+    with pytest.raises(
+        ValueError, match=r"^account_state_recovery: Python transcript mismatch: events$"
+    ):
+        compare_transcripts(scenario, wrong, wrong)
+
+    compare_transcripts(scenario, expected, expected)
+
+
 @pytest.mark.parametrize("field", ["leaked_transaction", "extra_gap", "wrong_outcome"])
 def test_missing_snapshot_rejects_extra_events_and_normal_close(field: str) -> None:
     scenario = Scenario.TRADING_MISSING_SNAPSHOT
