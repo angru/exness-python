@@ -620,6 +620,42 @@ async def test_subscription_id_must_change_on_reconnect(scenario: Scenario, fixt
     assert wire.closed.is_set()
 
 
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "selection",
+    [{"instruments": ["all"]}, {}],
+    ids=["all", "missing-list"],
+)
+async def test_invalid_instrument_subscription_is_rejected_on_reconnect(
+    selection: dict[str, list[str]],
+) -> None:
+    script = transport.FixtureServer()
+    wire = transport.WireTranscript(Scenario.INSTRUMENT_RECOVERY)
+    script.active = wire
+    subscription = (transport.FIXTURES / "instruments_subscription.json").read_text(
+        encoding="utf-8"
+    )
+    first = AsyncMock()
+    second = AsyncMock()
+    first.recv.side_effect = [subscription, ConnectionClosedError(None, Close(1012, ""))]
+    second.recv.return_value = json.dumps(
+        {"id": "synthetic-events-2", "subscribe": {"event": "instruments", **selection}}
+    )
+
+    await script.handle_websocket(first)
+    first.send.assert_awaited_once_with(script.instrument_new)
+    first.close.assert_awaited_once_with(code=1012)
+    first_failure = wire.failure
+    assert first_failure is None
+
+    await script.handle_websocket(second)
+
+    second.send.assert_not_awaited()
+    assert wire.failure == "unexpected instrument subscription"
+    assert wire.subscriptions == [json.loads(subscription)["subscribe"]]
+    assert wire.closed.is_set()
+
+
 def test_recovery_discovery_requires_verified_post_receipt() -> None:
     script = transport.FixtureServer()
     write = transport.WriteWire(Scenario.LOST_ACK_RECOVERY, post_count=1)
