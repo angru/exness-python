@@ -146,6 +146,9 @@ class FixtureServer:
         self.instrument_new = (FIXTURES / "instrument_new.json").read_text(encoding="utf-8")
         self.instrument_upd = (FIXTURES / "instrument_upd.json").read_text(encoding="utf-8")
         self.instrument_del = (FIXTURES / "instrument_del.json").read_text(encoding="utf-8")
+        self.instrument_subscription = json.loads(
+            (FIXTURES / "instruments_subscription.json").read_text(encoding="utf-8")
+        )["subscribe"]
         self.account_state_subscription = json.loads(
             (FIXTURES / "account_state_subscription.json").read_text(encoding="utf-8")
         )["subscribe"]
@@ -241,6 +244,11 @@ class FixtureServer:
                     raise CheckError("invalid subscription envelope")
                 if request["id"] in wire.subscription_ids:
                     raise CheckError("reused subscription ID")
+                if (
+                    wire.scenario is Scenario.INSTRUMENT_RECOVERY
+                    and request["subscribe"] != self.instrument_subscription
+                ):
+                    raise CheckError("unexpected instrument subscription")
                 if (
                     wire.scenario is Scenario.ACCOUNT_STATE_RECOVERY
                     and request["subscribe"] != self.account_state_subscription
