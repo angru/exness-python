@@ -645,7 +645,8 @@ async def test_invalid_instrument_subscription_is_rejected_on_reconnect(
     await script.handle_websocket(first)
     first.send.assert_awaited_once_with(script.instrument_new)
     first.close.assert_awaited_once_with(code=1012)
-    assert wire.failure is None
+    first_failure = wire.failure
+    assert first_failure is None
 
     await script.handle_websocket(second)
 
