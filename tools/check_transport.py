@@ -243,7 +243,10 @@ class FixtureServer:
                 raw = await ws.recv()
                 if not isinstance(raw, str):
                     raise CheckError("expected a text subscription")
-                request = json.loads(raw, object_pairs_hook=_unique_json_object)
+                try:
+                    request = json.loads(raw, object_pairs_hook=_unique_json_object)
+                except RecursionError:
+                    raise CheckError("subscription JSON is too deeply nested") from None
                 if (
                     not isinstance(request, dict)
                     or set(request) != {"id", "subscribe"}

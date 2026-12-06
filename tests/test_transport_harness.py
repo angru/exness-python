@@ -2,6 +2,7 @@ import asyncio
 import json
 import ssl
 import subprocess
+import sys
 from http import HTTPStatus
 from http.client import parse_headers
 from io import BytesIO
@@ -657,6 +658,25 @@ async def test_duplicate_subscription_key_is_rejected_before_first_event(duplica
     valid.close.assert_awaited_once_with(code=1012)
     assert wire.subscription_ids == {"synthetic-events-1"}
     assert wire.subscriptions == [json.loads(subscription)["subscribe"]]
+
+
+@pytest.mark.anyio
+async def test_deeply_nested_subscription_is_rejected_before_first_event() -> None:
+    script = transport.FixtureServer()
+    wire = transport.WireTranscript(Scenario.INSTRUMENT_RECOVERY)
+    script.active = wire
+    depth = sys.getrecursionlimit() + 1
+    ws = AsyncMock()
+    ws.recv.return_value = (
+        '{"id":"synthetic-events-1","subscribe":' + "[" * depth + "null" + "]" * depth + "}"
+    )
+
+    await script.handle_websocket(ws)
+
+    ws.send.assert_not_awaited()
+    assert wire.failure == "subscription JSON is too deeply nested"
+    assert not wire.subscription_ids
+    assert not wire.subscriptions
 
 
 @pytest.mark.anyio
