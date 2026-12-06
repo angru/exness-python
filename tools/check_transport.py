@@ -104,6 +104,15 @@ class CheckError(Exception):
     """A transport check failure with a diagnostic safe to report."""
 
 
+def _unique_json_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    result: dict[str, object] = {}
+    for key, value in pairs:
+        if key in result:
+            raise CheckError("duplicate JSON key in subscription")
+        result[key] = value
+    return result
+
+
 @dataclass
 class WireTranscript:
     scenario: Scenario
@@ -234,7 +243,7 @@ class FixtureServer:
                 raw = await ws.recv()
                 if not isinstance(raw, str):
                     raise CheckError("expected a text subscription")
-                request = json.loads(raw)
+                request = json.loads(raw, object_pairs_hook=_unique_json_object)
                 if (
                     not isinstance(request, dict)
                     or set(request) != {"id", "subscribe"}

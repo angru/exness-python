@@ -622,6 +622,45 @@ async def test_subscription_id_must_change_on_reconnect(scenario: Scenario, fixt
 
 @pytest.mark.anyio
 @pytest.mark.parametrize(
+    "duplicate",
+    [
+        '{"id":"ignored","id":"synthetic-events-1",'
+        '"subscribe":{"event":"instruments","instruments":["EURUSD"]}}',
+        '{"id":"synthetic-events-1","subscribe":'
+        '{"event":"instruments","instruments":["all"],"instruments":["EURUSD"]}}',
+    ],
+    ids=["id", "nested-instruments"],
+)
+async def test_duplicate_subscription_key_is_rejected_before_first_event(duplicate: str) -> None:
+    script = transport.FixtureServer()
+    wire = transport.WireTranscript(Scenario.INSTRUMENT_RECOVERY)
+    script.active = wire
+    subscription = (transport.FIXTURES / "instruments_subscription.json").read_text(
+        encoding="utf-8"
+    )
+    assert json.loads(duplicate) == json.loads(subscription)
+    invalid = AsyncMock()
+    invalid.recv.return_value = duplicate
+
+    await script.handle_websocket(invalid)
+
+    invalid.send.assert_not_awaited()
+    assert wire.failure == "duplicate JSON key in subscription"
+    assert not wire.subscription_ids
+    assert not wire.subscriptions
+
+    valid = AsyncMock()
+    valid.recv.side_effect = [subscription, ConnectionClosedError(None, Close(1012, ""))]
+    await script.handle_websocket(valid)
+
+    valid.send.assert_awaited_once_with(script.instrument_new)
+    valid.close.assert_awaited_once_with(code=1012)
+    assert wire.subscription_ids == {"synthetic-events-1"}
+    assert wire.subscriptions == [json.loads(subscription)["subscribe"]]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
     "selection",
     [{"instruments": ["all"]}, {}],
     ids=["all", "missing-list"],
