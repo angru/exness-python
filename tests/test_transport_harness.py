@@ -757,6 +757,45 @@ async def test_invalid_instrument_subscription_is_rejected_on_reconnect(
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("reconnect", [False, True], ids=["initial", "reconnect"])
+async def test_invalid_account_state_subscription_is_rejected_before_events(
+    reconnect: bool,
+) -> None:
+    script = transport.FixtureServer()
+    wire = transport.WireTranscript(Scenario.ACCOUNT_STATE_RECOVERY)
+    script.active = wire
+    subscription = (transport.FIXTURES / "account_state_subscription.json").read_text(
+        encoding="utf-8"
+    )
+    valid_request = json.loads(subscription)
+    if reconnect:
+        valid = AsyncMock()
+        valid.recv.side_effect = [subscription, ConnectionClosedError(None, Close(1012, ""))]
+        await script.handle_websocket(valid)
+        valid.send.assert_awaited_once_with(script.account_state)
+        valid.close.assert_awaited_once_with(code=1012)
+        assert wire.failure is None
+
+    invalid = AsyncMock()
+    invalid.recv.side_effect = [
+        json.dumps(
+            {
+                "id": "synthetic-events-2",
+                "subscribe": {"event": "account_state", "instruments": ["EURUSD"]},
+            }
+        ),
+        ConnectionClosedError(None, Close(1000, "")),
+    ]
+
+    await script.handle_websocket(invalid)
+
+    invalid.send.assert_not_awaited()
+    assert wire.failure == "unexpected account-state subscription"
+    assert wire.subscription_ids == ({valid_request["id"]} if reconnect else set())
+    assert wire.subscriptions == ([valid_request["subscribe"]] if reconnect else [])
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize("scenario", sorted(transport.HMR_SCENARIOS))
 @pytest.mark.parametrize("reconnect", [False, True], ids=["initial", "reconnect"])
 @pytest.mark.parametrize(
