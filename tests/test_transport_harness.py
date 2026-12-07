@@ -623,6 +623,47 @@ async def test_subscription_id_must_change_on_reconnect(scenario: Scenario, fixt
 
 @pytest.mark.anyio
 @pytest.mark.parametrize(
+    ("scenario", "subscription", "failure", "reconnect"),
+    [
+        (Scenario.REST_TICKS, {"event": "ticks", "instruments": ["XAUUSD"]}, "tick", False),
+        (Scenario.LOST_ACK_RECOVERY, {"event": "account_state"}, "transaction", False),
+        (Scenario.TRADING_RECOVERY, {"event": "account_state"}, "transaction", True),
+        (Scenario.TRADING_MISSING_SNAPSHOT, {"event": "account_state"}, "transaction", True),
+    ],
+)
+async def test_invalid_tick_or_transaction_subscription_is_rejected_before_events(
+    scenario: Scenario, subscription: dict[str, object], failure: str, reconnect: bool
+) -> None:
+    script = transport.FixtureServer()
+    invalid = AsyncMock()
+    invalid.recv.return_value = json.dumps({"id": "invalid", "subscribe": subscription})
+
+    async def driver() -> dict[str, object]:
+        wire = script.active
+        assert wire is not None
+        wire.paths.extend([wire.upgrade_path] * wire.expected_connections)
+        if reconnect:
+            valid = AsyncMock()
+            valid.recv.side_effect = [
+                (transport.FIXTURES / "trading_subscription.json").read_text(encoding="utf-8"),
+                ConnectionClosedError(None, Close(1012, "")),
+            ]
+            await script.handle_websocket(valid)
+            assert wire.failure is None
+            valid.close.assert_awaited_once_with(code=1012)
+
+        await script.handle_websocket(invalid)
+        assert wire.subscription_ids == ({"synthetic-transactions-1"} if reconnect else set())
+        assert wire.subscriptions == ([{"event": "transactions"}] if reconnect else [])
+        return {}
+
+    with pytest.raises(transport.CheckError, match=f"peer: unexpected {failure} subscription"):
+        await transport.observe(script, scenario, "peer", driver)
+    invalid.send.assert_not_awaited()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
     "duplicate",
     [
         '{"id":"ignored","id":"synthetic-events-1",'
