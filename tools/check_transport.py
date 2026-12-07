@@ -156,7 +156,11 @@ class FixtureServer:
             (FIXTURES / "hmr_subscription.json").read_text(encoding="utf-8")
         )["subscribe"]
         self.instrument_new = (FIXTURES / "instrument_new.json").read_text(encoding="utf-8")
-        self.instrument_upd = (FIXTURES / "instrument_upd.json").read_text(encoding="utf-8")
+        instrument_update = json.loads(
+            (FIXTURES / "instrument_upd.json").read_text(encoding="utf-8")
+        )
+        instrument_update["payload"]["volume_min"] = "0.02"
+        self.instrument_upd = json.dumps(instrument_update)
         self.instrument_del = (FIXTURES / "instrument_del.json").read_text(encoding="utf-8")
         self.instrument_subscription = json.loads(
             (FIXTURES / "instruments_subscription.json").read_text(encoding="utf-8")

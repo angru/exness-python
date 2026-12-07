@@ -218,7 +218,7 @@ EXPECTED: dict[Scenario, dict[str, object]] = {
         "events": [
             {**INSTRUMENT_OBSERVATION, "action": "new"},
             {"kind": "gap", "reconnect_attempt": 1, "close_code": 1012},
-            {**INSTRUMENT_OBSERVATION, "action": "upd"},
+            {**INSTRUMENT_OBSERVATION, "action": "upd", "volume_min": "0.02"},
             {**INSTRUMENT_OBSERVATION, "action": "del"},
         ],
         "outcome": "normal_close",
