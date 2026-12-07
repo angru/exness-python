@@ -120,7 +120,9 @@ def test_recovery_requires_explicit_instrument_on_resubscription(
         compare_transcripts(scenario, expected, wrong)
 
 
-@pytest.mark.parametrize("failure", ["missing_update", "reordered", "wrong_gap", "wrong_volume"])
+@pytest.mark.parametrize(
+    "failure", ["missing_update", "reordered", "wrong_gap", "stale_volume", "wrong_volume"]
+)
 def test_instrument_recovery_requires_ordered_events_and_model_values(failure: str) -> None:
     scenario = Scenario.INSTRUMENT_RECOVERY
     wrong = copy.deepcopy(EXPECTED[scenario])
@@ -131,6 +133,8 @@ def test_instrument_recovery_requires_ordered_events_and_model_values(failure: s
         events[2], events[3] = events[3], events[2]
     elif failure == "wrong_gap":
         events[1]["close_code"] = 1000
+    elif failure == "stale_volume":
+        events[2]["volume_min"] = events[0]["volume_min"]
     else:
         events[2]["volume_min"] = "0.1"
     with pytest.raises(ValueError, match=f"{scenario}: Python transcript mismatch: events"):
