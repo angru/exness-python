@@ -45,7 +45,6 @@ from tools.transport_transcript import (
     ORDERS_QUERIES,
     POSITIONS_PATH,
     TICKS_PATH,
-    TRADING_PATH,
     Scenario,
     compare_transcripts,
 )
