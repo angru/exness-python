@@ -715,6 +715,50 @@ async def test_invalid_instrument_subscription_is_rejected_on_reconnect(
     assert wire.closed.is_set()
 
 
+@pytest.mark.anyio
+@pytest.mark.parametrize("scenario", sorted(transport.HMR_SCENARIOS))
+@pytest.mark.parametrize("reconnect", [False, True], ids=["initial", "reconnect"])
+@pytest.mark.parametrize(
+    "selection",
+    [{"instruments": ["all"]}, {}],
+    ids=["all", "missing-list"],
+)
+async def test_invalid_hmr_subscription_is_rejected_before_events(
+    scenario: Scenario, reconnect: bool, selection: dict[str, list[str]]
+) -> None:
+    script = transport.FixtureServer()
+    wire = transport.WireTranscript(scenario)
+    script.active = wire
+    subscription = (transport.FIXTURES / "hmr_subscription.json").read_text(encoding="utf-8")
+    valid_request = json.loads(subscription)
+    valid = AsyncMock()
+    valid.recv.side_effect = [subscription, ConnectionClosedError(None, Close(1012, ""))]
+    invalid = AsyncMock()
+    invalid.recv.return_value = json.dumps(
+        {"id": "synthetic-events-2", "subscribe": {"event": "hmr", **selection}}
+    )
+
+    if reconnect:
+        await script.handle_websocket(valid)
+        assert wire.failure is None
+
+    await script.handle_websocket(invalid)
+
+    invalid.send.assert_not_awaited()
+    assert wire.failure == "unexpected HMR subscription"
+    assert wire.subscription_ids == ({valid_request["id"]} if reconnect else set())
+    assert wire.subscriptions == ([valid_request["subscribe"]] if reconnect else [])
+
+    if not reconnect:
+        await script.handle_websocket(valid)
+
+    valid.send.assert_awaited_once_with(script.hmr_snapshot)
+    valid.close.assert_awaited_once_with(code=1012)
+    assert wire.subscription_ids == {valid_request["id"]}
+    assert wire.subscriptions == [valid_request["subscribe"]]
+    assert wire.closed.is_set()
+
+
 def test_recovery_discovery_requires_verified_post_receipt() -> None:
     script = transport.FixtureServer()
     write = transport.WriteWire(Scenario.LOST_ACK_RECOVERY, post_count=1)
