@@ -895,10 +895,11 @@ async def test_third_upgrade_is_rejected_even_if_driver_finishes(scenario: Scena
     async def driver() -> dict[str, object]:
         wire = script.active
         assert wire is not None
-        wire.paths.extend([DISCOVERY_PATH, TRADING_PATH, TRADING_PATH])
+        wire.paths.extend([DISCOVERY_PATH, wire.upgrade_path, wire.upgrade_path])
         wire.closed.set()
-        response = script.process_request(ws, Request(TRADING_PATH, Headers()))
+        response = script.process_request(ws, Request(wire.upgrade_path, Headers()))
         assert response is not None and response.status_code == HTTPStatus.BAD_REQUEST
+        assert wire.paths == [DISCOVERY_PATH, wire.upgrade_path, wire.upgrade_path]
         return {}
 
     with pytest.raises(transport.CheckError, match="peer: unexpected extra request"):
