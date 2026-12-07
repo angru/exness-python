@@ -152,6 +152,9 @@ class FixtureServer:
         self.hmr_snapshot = (FIXTURES / "hmr_snapshot.json").read_text(encoding="utf-8")
         self.hmr_empty_snapshot = (FIXTURES / "hmr_empty_snapshot.json").read_text(encoding="utf-8")
         self.hmr_update = (FIXTURES / "hmr_update.json").read_text(encoding="utf-8")
+        self.hmr_subscription = json.loads(
+            (FIXTURES / "hmr_subscription.json").read_text(encoding="utf-8")
+        )["subscribe"]
         self.instrument_new = (FIXTURES / "instrument_new.json").read_text(encoding="utf-8")
         self.instrument_upd = (FIXTURES / "instrument_upd.json").read_text(encoding="utf-8")
         self.instrument_del = (FIXTURES / "instrument_del.json").read_text(encoding="utf-8")
@@ -256,6 +259,8 @@ class FixtureServer:
                     raise CheckError("invalid subscription envelope")
                 if request["id"] in wire.subscription_ids:
                     raise CheckError("reused subscription ID")
+                if wire.scenario in HMR_SCENARIOS and request["subscribe"] != self.hmr_subscription:
+                    raise CheckError("unexpected HMR subscription")
                 if (
                     wire.scenario is Scenario.INSTRUMENT_RECOVERY
                     and request["subscribe"] != self.instrument_subscription
