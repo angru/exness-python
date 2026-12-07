@@ -259,6 +259,16 @@ class FixtureServer:
                     raise CheckError("invalid subscription envelope")
                 if request["id"] in wire.subscription_ids:
                     raise CheckError("reused subscription ID")
+                if wire.scenario is Scenario.REST_TICKS and request["subscribe"] != {
+                    "event": "ticks",
+                    "instruments": [INSTRUMENT],
+                }:
+                    raise CheckError("unexpected tick subscription")
+                if wire.scenario in (
+                    *TRADING_RECONNECT_SCENARIOS,
+                    Scenario.LOST_ACK_RECOVERY,
+                ) and request["subscribe"] != {"event": "transactions"}:
+                    raise CheckError("unexpected transaction subscription")
                 if wire.scenario in HMR_SCENARIOS and request["subscribe"] != self.hmr_subscription:
                     raise CheckError("unexpected HMR subscription")
                 if (
