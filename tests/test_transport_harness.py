@@ -800,6 +800,31 @@ async def test_invalid_hmr_subscription_is_rejected_before_events(
     assert wire.closed.is_set()
 
 
+def test_signed_websocket_upgrade_requires_discovery(credentials: Credentials) -> None:
+    script = transport.FixtureServer()
+    script.origin = "https://127.0.0.1"
+    wire = transport.WireTranscript(Scenario.REST_TICKS)
+    script.active = wire
+    ws = Mock(respond=ServerProtocol().reject)
+    signer = _Signer(credentials)
+    upgrade = Request(
+        TICKS_PATH, Headers({**signer.get_headers(TICKS_PATH), "Upgrade": "websocket"})
+    )
+
+    response = script.process_request(ws, upgrade)
+
+    assert response is not None and response.status_code == HTTPStatus.BAD_REQUEST
+    assert wire.paths == []
+    assert wire.failure == "WebSocket upgrade requested before discovery"
+
+    discovery = script.process_request(
+        ws, Request(DISCOVERY_PATH, Headers(signer.get_headers(DISCOVERY_PATH)))
+    )
+    assert discovery is not None and discovery.status_code == HTTPStatus.OK
+    assert script.process_request(ws, upgrade) is None
+    assert wire.paths == [DISCOVERY_PATH, TICKS_PATH]
+
+
 def test_recovery_discovery_requires_verified_post_receipt() -> None:
     script = transport.FixtureServer()
     write = transport.WriteWire(Scenario.LOST_ACK_RECOVERY, post_count=1)
