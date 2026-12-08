@@ -548,7 +548,12 @@ class WriteHandler(BaseHTTPRequestHandler):
                 raise CheckError("unexpected order request")
             body = self.read_order()
             self.verify_signature(body, wire.key)
-            order = json.loads(body)
+            order = json.loads(
+                body,
+                object_pairs_hook=partial(
+                    _unique_json_object, duplicate_message="duplicate JSON key in order"
+                ),
+            )
             if order != OPEN_ORDER:
                 raise CheckError("unexpected order fields")
             wire.paths.append(self.raw_target)
