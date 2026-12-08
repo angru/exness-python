@@ -303,7 +303,7 @@ def verify_request(
             or headers["exn-idempotency-key"] != idempotency_key
         ):
             raise ValueError
-    except (KeyError, ValueError, TypeError, InvalidSignature):
+    except (KeyError, ValueError, TypeError, InvalidSignature, RecursionError):
         raise ValueError("Invalid signed request") from None
 
 
