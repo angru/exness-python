@@ -1034,6 +1034,33 @@ async def test_observation_fails_if_websocket_sends_an_extra_subscription() -> N
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("prefix", "duplicate"),
+    [
+        ("{", '"outcome": "synthetic unexpected value", '),
+        ('"events": [{', '"kind": "synthetic unexpected event", '),
+    ],
+    ids=["top-level", "nested-event"],
+)
+async def test_go_consumer_rejects_duplicate_result_keys(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, prefix: str, duplicate: str
+) -> None:
+    scenario = Scenario.TRADING_RECOVERY
+    expected = {key: EXPECTED[scenario][key] for key in ("events", "outcome")}
+    output = json.dumps(expected).replace(prefix, prefix + duplicate, 1)
+    assert json.loads(output) == expected
+    process = Mock(returncode=0, communicate=AsyncMock(return_value=(output.encode(), b"")))
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", AsyncMock(return_value=process))
+
+    with pytest.raises(transport.CheckError) as error:
+        await transport.run_go(
+            tmp_path / "driver", "https://127.0.0.1", tmp_path / "cert", scenario
+        )
+
+    assert str(error.value) == "Go consumer returned an invalid result"
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize("scenario", [Scenario.REST_TICKS, Scenario.LOST_ACK_RECOVERY])
 async def test_consumer_timeout_kills_and_reaps_child(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scenario: Scenario

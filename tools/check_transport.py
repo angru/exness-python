@@ -104,11 +104,13 @@ class CheckError(Exception):
     """A transport check failure with a diagnostic safe to report."""
 
 
-def _unique_json_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+def _unique_json_object(
+    pairs: list[tuple[str, object]], *, duplicate_message: str = "duplicate JSON key"
+) -> dict[str, object]:
     result: dict[str, object] = {}
     for key, value in pairs:
         if key in result:
-            raise CheckError("duplicate JSON key in subscription")
+            raise CheckError(duplicate_message)
         result[key] = value
     return result
 
@@ -253,7 +255,13 @@ class FixtureServer:
                 if not isinstance(raw, str):
                     raise CheckError("expected a text subscription")
                 try:
-                    request = json.loads(raw, object_pairs_hook=_unique_json_object)
+                    request = json.loads(
+                        raw,
+                        object_pairs_hook=partial(
+                            _unique_json_object,
+                            duplicate_message="duplicate JSON key in subscription",
+                        ),
+                    )
                 except RecursionError:
                     raise CheckError("subscription JSON is too deeply nested") from None
                 if (
@@ -1028,8 +1036,8 @@ async def run_go(
     if process.returncode:
         raise CheckError(f"Go consumer failed (exit {process.returncode})")
     try:
-        result = json.loads(output)
-    except (ValueError, RecursionError):
+        result = json.loads(output, object_pairs_hook=_unique_json_object)
+    except (CheckError, ValueError, RecursionError):
         raise CheckError("Go consumer returned an invalid result") from None
     match scenario:
         case Scenario.REST_TICKS:
