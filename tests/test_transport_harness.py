@@ -719,12 +719,22 @@ async def test_binary_subscription_is_rejected_before_first_event() -> None:
 
 
 @pytest.mark.anyio
-async def test_truncated_subscription_is_rejected_before_first_event() -> None:
+@pytest.mark.parametrize(
+    "subscription",
+    [
+        '{"id":"synthetic-events-1","subscribe":',
+        '{"id":"synthetic-events-1","subscribe":{"instruments":[NaN]}}',
+        '{"id":"synthetic-events-1","subscribe":{"instruments":[Infinity]}}',
+        '{"id":"synthetic-events-1","subscribe":{"instruments":[-Infinity]}}',
+    ],
+    ids=["truncated", "nan", "infinity", "negative-infinity"],
+)
+async def test_invalid_subscription_json_is_rejected_before_first_event(subscription: str) -> None:
     script = transport.FixtureServer()
     wire = transport.WireTranscript(Scenario.INSTRUMENT_RECOVERY)
     script.active = wire
     ws = AsyncMock()
-    ws.recv.return_value = '{"id":"synthetic-events-1","subscribe":'
+    ws.recv.return_value = subscription
 
     await script.handle_websocket(ws)
 
