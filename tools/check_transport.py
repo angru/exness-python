@@ -110,6 +110,10 @@ def _reject_subscription_constant(_constant: str) -> None:
     raise CheckError("invalid JSON in subscription")
 
 
+def _reject_result_constant(_constant: str) -> None:
+    raise ValueError("non-finite JSON constant")
+
+
 def _unique_json_object(
     pairs: list[tuple[str, object]], *, duplicate_message: str = "duplicate JSON key"
 ) -> dict[str, object]:
@@ -1063,7 +1067,11 @@ async def run_go(
     if process.returncode:
         raise CheckError(f"Go consumer failed (exit {process.returncode})")
     try:
-        result = json.loads(output, object_pairs_hook=_unique_json_object)
+        result = json.loads(
+            output,
+            parse_constant=_reject_result_constant,
+            object_pairs_hook=_unique_json_object,
+        )
     except (CheckError, ValueError, RecursionError):
         raise CheckError("Go consumer returned an invalid result") from None
     match scenario:

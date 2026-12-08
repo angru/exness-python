@@ -1137,6 +1137,25 @@ async def test_go_consumer_rejects_duplicate_result_keys(
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("constant", ["NaN", "Infinity", "-Infinity"])
+async def test_go_consumer_rejects_nonfinite_result_constants(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, constant: str
+) -> None:
+    stdout = asyncio.StreamReader()
+    stdout.feed_data(f'{{"events": [{{"value": {constant}}}], "outcome": null}}'.encode())
+    stdout.feed_eof()
+    process = Mock(returncode=0, stdout=stdout, wait=AsyncMock())
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", AsyncMock(return_value=process))
+
+    with pytest.raises(transport.CheckError) as error:
+        await transport.run_go(
+            tmp_path / "driver", "https://127.0.0.1", tmp_path / "cert", Scenario.TRADING_RECOVERY
+        )
+
+    assert str(error.value) == "Go consumer returned an invalid result"
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize("extra", [0, 1], ids=["at-limit", "over-limit"])
 async def test_go_consumer_output_limit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, extra: int
