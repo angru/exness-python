@@ -1137,12 +1137,12 @@ async def test_go_consumer_rejects_duplicate_result_keys(
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("constant", ["NaN", "Infinity", "-Infinity"])
-async def test_go_consumer_rejects_nonfinite_result_constants(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, constant: str
+@pytest.mark.parametrize("number", ["NaN", "Infinity", "-Infinity", "1e309", "-1e309"])
+async def test_go_consumer_rejects_nonfinite_result_numbers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, number: str
 ) -> None:
     stdout = asyncio.StreamReader()
-    stdout.feed_data(f'{{"events": [{{"value": {constant}}}], "outcome": null}}'.encode())
+    stdout.feed_data(f'{{"events": [{{"value": {number}}}], "outcome": null}}'.encode())
     stdout.feed_eof()
     process = Mock(returncode=0, stdout=stdout, wait=AsyncMock())
     monkeypatch.setattr(asyncio, "create_subprocess_exec", AsyncMock(return_value=process))
@@ -1153,6 +1153,23 @@ async def test_go_consumer_rejects_nonfinite_result_constants(
         )
 
     assert str(error.value) == "Go consumer returned an invalid result"
+
+
+@pytest.mark.anyio
+async def test_go_consumer_accepts_finite_result_exponent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stdout = asyncio.StreamReader()
+    stdout.feed_data(b'{"events": [{"value": 1.25e2}], "outcome": null}')
+    stdout.feed_eof()
+    process = Mock(returncode=0, stdout=stdout, wait=AsyncMock())
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", AsyncMock(return_value=process))
+
+    result = await transport.run_go(
+        tmp_path / "driver", "https://127.0.0.1", tmp_path / "cert", Scenario.TRADING_RECOVERY
+    )
+
+    assert result == {"events": [{"value": 125.0}], "outcome": None}
 
 
 @pytest.mark.anyio

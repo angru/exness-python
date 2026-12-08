@@ -6,6 +6,7 @@ import argparse
 import asyncio
 import json
 import logging
+import math
 import os
 import re
 import shutil
@@ -112,6 +113,13 @@ def _reject_subscription_constant(_constant: str) -> None:
 
 def _reject_result_constant(_constant: str) -> None:
     raise ValueError("non-finite JSON constant")
+
+
+def _parse_result_float(token: str) -> float:
+    value = float(token)
+    if not math.isfinite(value):
+        raise ValueError("non-finite JSON number")
+    return value
 
 
 def _unique_json_object(
@@ -1070,6 +1078,7 @@ async def run_go(
         result = json.loads(
             output,
             parse_constant=_reject_result_constant,
+            parse_float=_parse_result_float,
             object_pairs_hook=_unique_json_object,
         )
     except (CheckError, ValueError, RecursionError):
