@@ -264,6 +264,8 @@ class FixtureServer:
                             duplicate_message="duplicate JSON key in subscription",
                         ),
                     )
+                except json.JSONDecodeError:
+                    raise CheckError("invalid JSON in subscription") from None
                 except RecursionError:
                     raise CheckError("subscription JSON is too deeply nested") from None
                 if (
