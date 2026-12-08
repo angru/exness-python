@@ -121,7 +121,16 @@ def test_recovery_requires_explicit_instrument_on_resubscription(
 
 
 @pytest.mark.parametrize(
-    "failure", ["missing_update", "reordered", "wrong_gap", "stale_volume", "wrong_volume"]
+    "failure",
+    [
+        "missing_update",
+        "reordered",
+        "wrong_gap",
+        "wrong_reconnect_attempt",
+        "wrong_deleted_instrument",
+        "stale_volume",
+        "wrong_volume",
+    ],
 )
 def test_instrument_recovery_requires_ordered_events_and_model_values(failure: str) -> None:
     scenario = Scenario.INSTRUMENT_RECOVERY
@@ -133,6 +142,10 @@ def test_instrument_recovery_requires_ordered_events_and_model_values(failure: s
         events[2], events[3] = events[3], events[2]
     elif failure == "wrong_gap":
         events[1]["close_code"] = 1000
+    elif failure == "wrong_reconnect_attempt":
+        events[1]["reconnect_attempt"] = 2
+    elif failure == "wrong_deleted_instrument":
+        events[3]["instrument"] = "GBPUSD"
     elif failure == "stale_volume":
         events[2]["volume_min"] = events[0]["volume_min"]
     else:
