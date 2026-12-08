@@ -806,7 +806,8 @@ async def test_empty_instrument_subscription_id_is_rejected_on_reconnect() -> No
     await script.handle_websocket(first)
     first.send.assert_awaited_once_with(script.instrument_new)
     first.close.assert_awaited_once_with(code=1012)
-    assert wire.failure is None
+    first_failure = wire.failure
+    assert first_failure is None
 
     await script.handle_websocket(second)
 
@@ -814,6 +815,7 @@ async def test_empty_instrument_subscription_id_is_rejected_on_reconnect() -> No
     assert wire.failure == "invalid subscription envelope"
     assert wire.subscription_ids == {valid_request["id"]}
     assert wire.subscriptions == [valid_request["subscribe"]]
+    assert wire.closed.is_set()
 
 
 @pytest.mark.anyio
