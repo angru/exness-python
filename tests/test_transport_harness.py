@@ -2,7 +2,6 @@ import asyncio
 import json
 import ssl
 import subprocess
-import sys
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from http import HTTPStatus
@@ -763,17 +762,22 @@ async def test_invalid_subscription_json_is_rejected_before_first_event(subscrip
 
 
 @pytest.mark.anyio
-async def test_deeply_nested_subscription_is_rejected_before_first_event() -> None:
+async def test_deeply_nested_subscription_is_rejected_before_first_event(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     script = transport.FixtureServer()
     wire = transport.WireTranscript(Scenario.INSTRUMENT_RECOVERY)
     script.active = wire
-    depth = sys.getrecursionlimit() + 1
     ws = AsyncMock()
-    ws.recv.return_value = (
-        '{"id":"synthetic-events-1","subscribe":' + "[" * depth + "null" + "]" * depth + "}"
-    )
+    ws.recv.return_value = '{"id":"synthetic-events-1","subscribe":[null]}'
 
-    await script.handle_websocket(ws)
+    def too_deep(*args: object, **kwargs: object) -> None:
+        # The real depth limit differs between Python versions, so raise it directly.
+        raise RecursionError
+
+    with monkeypatch.context() as patched:
+        patched.setattr(json, "loads", too_deep)
+        await script.handle_websocket(ws)
 
     ws.send.assert_not_awaited()
     assert wire.failure == "subscription JSON is too deeply nested"
