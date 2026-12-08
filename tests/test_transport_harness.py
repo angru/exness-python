@@ -902,7 +902,8 @@ def test_websocket_upgrade_rejects_missing_or_duplicate_headers(
         ws, Request(DISCOVERY_PATH, Headers(signer.get_headers(DISCOVERY_PATH)))
     )
     assert discovery is not None and discovery.status_code == HTTPStatus.OK
-    assert wire.failure is None
+    discovery_failure = wire.failure
+    assert discovery_failure is None
 
     valid_headers = Headers({**signer.get_headers(TICKS_PATH), "Upgrade": "websocket"})
     headers = Headers(valid_headers.raw_items())
