@@ -3,12 +3,13 @@ import json
 import ssl
 import subprocess
 import sys
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from contextlib import asynccontextmanager, contextmanager
 from http import HTTPStatus
 from http.client import parse_headers
 from io import BytesIO
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, Mock
+from unittest.mock import AsyncMock, Mock
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit
 
 import httpx
@@ -1108,19 +1109,23 @@ def test_cli_runs_requested_scenarios(
     binary = tmp_path / "driver"
     certificate = tmp_path / "certificate"
     server_tls, client_tls = Mock(), Mock()
-    server = AsyncMock()
-    server.__aexit__ = AsyncMock(return_value=False)
-    server.__aenter__.return_value.sockets = [Mock(**{"getsockname.return_value": ("", 4443)})]
-    writes = MagicMock()
-    writes.__exit__.return_value = False
-    writes.__enter__.return_value.origin = "https://127.0.0.1:4444"
+
+    @asynccontextmanager
+    async def serve_stub(*args: object, **kwargs: object) -> AsyncIterator[Mock]:
+        socket = Mock()
+        socket.getsockname.return_value = ("", 4443)
+        yield Mock(sockets=[socket])
+
+    @contextmanager
+    def write_server_stub(tls: object) -> Iterator[Mock]:
+        yield Mock(origin="https://127.0.0.1:4444")
+
     monkeypatch.setattr(transport, "verify_peer", Mock())
     monkeypatch.setattr(transport, "build_go", Mock(return_value=binary))
     monkeypatch.setattr(
         transport, "make_tls", Mock(return_value=(server_tls, client_tls, certificate))
     )
-    monkeypatch.setattr(transport, "serve", Mock(return_value=server))
-    monkeypatch.setattr(transport, "WriteServer", Mock(return_value=writes))
+    monkeypatch.setattr(transport, "serve", serve_stub)
     thread = Mock()
     thread.is_alive.return_value = False
     monkeypatch.setattr(transport, "threading", Mock(Thread=Mock(return_value=thread)))
@@ -1138,6 +1143,7 @@ def test_cli_runs_requested_scenarios(
 
     python, go = AsyncMock(return_value={}), AsyncMock(return_value={})
     compare = Mock(wraps=compare_transcripts)
+    monkeypatch.setattr(transport, "WriteServer", write_server_stub)
     monkeypatch.setattr(transport, "observe", observe_driver)
     monkeypatch.setattr(transport, "run_python", python)
     monkeypatch.setattr(transport, "run_go", go)
