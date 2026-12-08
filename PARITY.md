@@ -202,6 +202,14 @@ UV_OFFLINE=1 uv run --no-sync python -m tools.check_transport \
   --go-root ../exness-go --go-revision "$PEER_REVISION"
 ```
 
+To compare both SDKs against the expected result for a single scenario, pass
+`--scenario`. Omit it to run the full suite.
+
+```sh
+UV_OFFLINE=1 uv run --no-sync python -m tools.check_transport \
+  --go-root ../exness-go --go-revision "$PEER_REVISION" --scenario instrument_recovery
+```
+
 Pass `--go /path/to/go` to select a Go executable. The command verifies Go HEAD
 and cleanliness before and after the check, builds the consumer in a temporary
 module against the supplied checkout, and disables Go module fetching during
