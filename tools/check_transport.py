@@ -1028,8 +1028,8 @@ async def run_go(
     if process.returncode:
         raise CheckError(f"Go consumer failed (exit {process.returncode})")
     try:
-        result = json.loads(output)
-    except (ValueError, RecursionError):
+        result = json.loads(output, object_pairs_hook=_unique_json_object)
+    except (CheckError, ValueError, RecursionError):
         raise CheckError("Go consumer returned an invalid result") from None
     match scenario:
         case Scenario.REST_TICKS:
