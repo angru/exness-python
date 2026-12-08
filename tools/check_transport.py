@@ -1111,7 +1111,10 @@ async def observe(
     return result
 
 
-async def compare_clients(binary: Path, directory: Path) -> dict[str, object]:
+async def compare_clients(
+    binary: Path, directory: Path, *, scenario: Scenario | None = None
+) -> dict[str, object]:
+    scenarios = tuple(Scenario) if scenario is None else (scenario,)
     server_tls, client_tls, certificate = make_tls(directory)
     script = FixtureServer()
     logger = logging.Logger("exness.transport_check")
@@ -1136,7 +1139,7 @@ async def compare_clients(binary: Path, directory: Path) -> dict[str, object]:
             thread = threading.Thread(target=https.run, daemon=True)
             thread.start()
             try:
-                for scenario in Scenario:
+                for scenario in scenarios:
                     writes = scenario in WRITE_SCENARIOS
                     stream = (
                         script if not writes or scenario is Scenario.LOST_ACK_RECOVERY else None
@@ -1184,6 +1187,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--go-root", type=Path, required=True)
     parser.add_argument("--go-revision", required=True)
     parser.add_argument("--go", default="go")
+    parser.add_argument("--scenario", type=Scenario, choices=list(Scenario))
     args = parser.parse_args(argv)
     peer = args.go_root.resolve()
     try:
@@ -1192,7 +1196,7 @@ def main(argv: list[str] | None = None) -> int:
             with tempfile.TemporaryDirectory(prefix="exness-transport-") as temporary:
                 directory = Path(temporary)
                 binary = build_go(args.go, peer, directory)
-                transcript = asyncio.run(compare_clients(binary, directory))
+                transcript = asyncio.run(compare_clients(binary, directory, scenario=args.scenario))
         finally:
             verify_peer(peer, args.go_revision)
     except (CheckError, ParityError, ValueError) as error:

@@ -3,11 +3,12 @@ import json
 import ssl
 import subprocess
 import sys
+from collections.abc import Awaitable, Callable
 from http import HTTPStatus
 from http.client import parse_headers
 from io import BytesIO
 from pathlib import Path
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, MagicMock, Mock
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit
 
 import httpx
@@ -1095,6 +1096,76 @@ async def test_consumer_timeout_kills_and_reaps_child(
     process.kill.assert_called_once_with()
     process.wait.assert_awaited_once_with()
     assert script.active is None
+
+
+@pytest.mark.parametrize("selection", [None, Scenario.INSTRUMENT_RECOVERY])
+def test_cli_runs_requested_scenarios(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    selection: Scenario | None,
+) -> None:
+    binary = tmp_path / "driver"
+    certificate = tmp_path / "certificate"
+    server_tls, client_tls = Mock(), Mock()
+    server = MagicMock()
+    server.__aenter__.return_value.sockets = [Mock(**{"getsockname.return_value": ("", 4443)})]
+    writes = MagicMock()
+    writes.__enter__.return_value.origin = "https://127.0.0.1:4444"
+    monkeypatch.setattr(transport, "verify_peer", Mock())
+    monkeypatch.setattr(transport, "build_go", Mock(return_value=binary))
+    monkeypatch.setattr(
+        transport, "make_tls", Mock(return_value=(server_tls, client_tls, certificate))
+    )
+    monkeypatch.setattr(transport, "serve", Mock(return_value=server))
+    monkeypatch.setattr(transport, "WriteServer", Mock(return_value=writes))
+    thread = Mock()
+    thread.is_alive.return_value = False
+    monkeypatch.setattr(transport, "threading", Mock(Thread=Mock(return_value=thread)))
+
+    async def observe_driver(
+        server: transport.FixtureServer | None,
+        scenario: Scenario,
+        label: str,
+        driver: Callable[[], Awaitable[dict[str, object]]],
+        *,
+        https: transport.WriteServer | None = None,
+    ) -> dict[str, object]:
+        assert isinstance(scenario, Scenario)
+        return {**EXPECTED[scenario], **await driver()}
+
+    python, go = AsyncMock(return_value={}), AsyncMock(return_value={})
+    compare = Mock(wraps=compare_transcripts)
+    monkeypatch.setattr(transport, "observe", observe_driver)
+    monkeypatch.setattr(transport, "run_python", python)
+    monkeypatch.setattr(transport, "run_go", go)
+    monkeypatch.setattr(transport, "compare_transcripts", compare)
+
+    argv = ["--go-root", str(tmp_path), "--go-revision", "0" * 40]
+    scenarios = list(Scenario) if selection is None else [selection]
+    if selection is not None:
+        argv.extend(["--scenario", selection.value])
+    assert transport.main(argv) == 0
+    assert json.loads(capsys.readouterr().out)["transcript"] == {
+        scenario: EXPECTED[scenario] for scenario in scenarios
+    }
+    assert [call.args[2] for call in python.await_args_list] == scenarios
+    assert [call.args[3] for call in go.await_args_list] == scenarios
+    assert [call.args for call in compare.call_args_list] == [
+        (scenario, EXPECTED[scenario], EXPECTED[scenario]) for scenario in scenarios
+    ]
+
+
+def test_cli_rejects_unknown_scenario_before_setup(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    verify = Mock()
+    monkeypatch.setattr(transport, "verify_peer", verify)
+    with pytest.raises(SystemExit) as error:
+        transport.main(["--go-root", ".", "--go-revision", "0" * 40, "--scenario", "unknown"])
+    assert error.value.code == 2
+    assert "--scenario" in capsys.readouterr().err
+    verify.assert_not_called()
 
 
 def test_cli_rechecks_peer_and_cleans_build_on_failure(
