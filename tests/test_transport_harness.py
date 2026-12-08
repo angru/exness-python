@@ -1173,6 +1173,29 @@ async def test_go_consumer_accepts_finite_result_exponent(
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-16", "utf-32"])
+async def test_go_consumer_result_encoding(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, encoding: str
+) -> None:
+    scenario = Scenario.TRADING_RECOVERY
+    expected = {"events": [{"value": "€"}], "outcome": None}
+    output = json.dumps(expected, ensure_ascii=False).encode(encoding)
+    stdout = asyncio.StreamReader()
+    stdout.feed_data(output)
+    stdout.feed_eof()
+    process = Mock(returncode=0, stdout=stdout, wait=AsyncMock())
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", AsyncMock(return_value=process))
+
+    if encoding == "utf-8":
+        result = await transport.run_go(tmp_path / "driver", "", tmp_path / "cert", scenario)
+        assert result == expected
+    else:
+        with pytest.raises(transport.CheckError) as error:
+            await transport.run_go(tmp_path / "driver", "", tmp_path / "cert", scenario)
+        assert str(error.value) == "Go consumer returned an invalid result"
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize("extra", [0, 1], ids=["at-limit", "over-limit"])
 async def test_go_consumer_output_limit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, extra: int

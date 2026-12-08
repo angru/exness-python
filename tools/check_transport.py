@@ -1076,7 +1076,7 @@ async def run_go(
         raise CheckError(f"Go consumer failed (exit {process.returncode})")
     try:
         result = json.loads(
-            output,
+            output.decode("utf-8"),
             parse_constant=_reject_result_constant,
             parse_float=_parse_result_float,
             object_pairs_hook=_unique_json_object,
