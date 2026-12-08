@@ -983,6 +983,22 @@ async def test_third_upgrade_is_rejected_even_if_driver_finishes(scenario: Scena
     assert script.active is None
 
 
+def test_signed_account_read_requires_discovery(credentials: Credentials) -> None:
+    script = transport.FixtureServer()
+    wire = transport.WireTranscript(Scenario.REST_TICKS)
+    script.active = wire
+    ws = Mock(respond=ServerProtocol().reject)
+    signer = _Signer(credentials)
+
+    response = script.process_request(
+        ws, Request(ACCOUNT_PATH, Headers(signer.get_headers(ACCOUNT_PATH)))
+    )
+
+    assert response is not None and response.status_code == HTTPStatus.BAD_REQUEST
+    assert wire.paths == []
+    assert wire.failure == "account read requested before discovery"
+
+
 @pytest.mark.anyio
 async def test_signed_account_reads_use_the_fixture_router(credentials: Credentials) -> None:
     script = transport.FixtureServer()

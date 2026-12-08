@@ -241,6 +241,8 @@ class FixtureServer:
             raise CheckError("invalid signature for received request") from None
         if path == wire.upgrade_path and DISCOVERY_PATH not in wire.paths:
             raise CheckError("WebSocket upgrade requested before discovery")
+        if path == ACCOUNT_PATH and DISCOVERY_PATH not in wire.paths:
+            raise CheckError("account read requested before discovery")
         if path == ORDERS_HISTORY_PATH:
             if not wire.paths or wire.paths[0] != DISCOVERY_PATH:
                 raise CheckError("order history requested before discovery")
