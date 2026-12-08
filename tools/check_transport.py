@@ -84,6 +84,8 @@ IO_TIMEOUT = 3
 PEER_TIMEOUT = 15
 BUILD_TIMEOUT = 120
 MAX_ORDER_BODY = 1024
+# Even the full reference transcripts in transport_transcript.py are under 2 KiB.
+MAX_GO_OUTPUT = 16 * 1024
 STATUS_FIXTURES = ("operation_pending.json", "operation_confirmed.json")
 RATE_LIMIT_RETRY_AFTER = "7"
 # Leave enough time for an erroneous retry that honors Retry-After to reach the fixture.
@@ -1025,14 +1027,30 @@ async def run_go(
         env={},
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.DEVNULL,
+        limit=MAX_GO_OUTPUT,
     )
+    stdout = process.stdout
     try:
-        output, _ = await process.communicate()
-    finally:
+        assert stdout is not None
+        try:
+            await stdout.readexactly(MAX_GO_OUTPUT + 1)
+        except asyncio.IncompleteReadError as error:
+            output = error.partial
+        else:
+            raise CheckError("Go consumer output exceeds the size limit")
+        await process.wait()
+    except BaseException:
         if process.returncode is None:
             with suppress(ProcessLookupError):
                 process.kill()
-            await process.wait()
+        # A paused pipe can prevent wait() from finishing. Discard its remaining
+        # bytes in bounded chunks after killing the child.
+        with suppress(Exception):
+            if stdout is not None:
+                while await stdout.read(MAX_GO_OUTPUT):
+                    pass
+        await process.wait()
+        raise
     if process.returncode:
         raise CheckError(f"Go consumer failed (exit {process.returncode})")
     try:
