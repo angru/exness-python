@@ -1108,9 +1108,11 @@ def test_cli_runs_requested_scenarios(
     binary = tmp_path / "driver"
     certificate = tmp_path / "certificate"
     server_tls, client_tls = Mock(), Mock()
-    server = MagicMock()
+    server = AsyncMock()
+    server.__aexit__ = AsyncMock(return_value=False)
     server.__aenter__.return_value.sockets = [Mock(**{"getsockname.return_value": ("", 4443)})]
     writes = MagicMock()
+    writes.__exit__.return_value = False
     writes.__enter__.return_value.origin = "https://127.0.0.1:4444"
     monkeypatch.setattr(transport, "verify_peer", Mock())
     monkeypatch.setattr(transport, "build_go", Mock(return_value=binary))
