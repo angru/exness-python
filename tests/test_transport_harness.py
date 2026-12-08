@@ -701,6 +701,22 @@ async def test_duplicate_subscription_key_is_rejected_before_first_event(duplica
 
 
 @pytest.mark.anyio
+async def test_binary_subscription_is_rejected_before_first_event() -> None:
+    script = transport.FixtureServer()
+    wire = transport.WireTranscript(Scenario.INSTRUMENT_RECOVERY)
+    script.active = wire
+    ws = AsyncMock()
+    ws.recv.return_value = (transport.FIXTURES / "instruments_subscription.json").read_bytes()
+
+    await script.handle_websocket(ws)
+
+    ws.send.assert_not_awaited()
+    assert wire.failure == "expected a text subscription"
+    assert not wire.subscription_ids
+    assert not wire.subscriptions
+
+
+@pytest.mark.anyio
 async def test_deeply_nested_subscription_is_rejected_before_first_event() -> None:
     script = transport.FixtureServer()
     wire = transport.WireTranscript(Scenario.INSTRUMENT_RECOVERY)
