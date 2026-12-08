@@ -1,6 +1,7 @@
 import base64
 import copy
 import json
+import sys
 from pathlib import Path
 from typing import cast
 
@@ -211,3 +212,20 @@ def test_request_signature_is_bound_to_received_target() -> None:
     headers["exn-sign"] = encode(b"x" * 64)
     with pytest.raises(ValueError, match="Invalid signed request"):
         verify_request("GET", vector["path"], headers)
+
+
+def test_request_rejects_excessively_nested_signed_json() -> None:
+    vector = json.loads((Path(__file__).parent / "fixtures/signing-vector.json").read_text())
+    key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex(vector["private_key_hex"])[:32])
+    depth = sys.getrecursionlimit() + 1
+    payload = b'{"nested":' + b"[" * depth + b"0" + b"]" * depth + b"}"
+    headers = {
+        "exn-data": base64.urlsafe_b64encode(payload).rstrip(b"=").decode(),
+        "exn-sign": base64.urlsafe_b64encode(key.sign(payload)).rstrip(b"=").decode(),
+        "exn-idempotency-key": "",
+    }
+
+    with pytest.raises(ValueError, match=r"^Invalid signed request$") as error:
+        verify_request("GET", vector["path"], headers)
+    assert isinstance(error.value.__context__, RecursionError)
+    assert error.value.__suppress_context__
