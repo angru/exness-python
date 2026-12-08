@@ -1051,7 +1051,10 @@ async def test_go_consumer_rejects_duplicate_result_keys(
     expected = {key: EXPECTED[scenario][key] for key in ("events", "outcome")}
     output = json.dumps(expected).replace(prefix, prefix + duplicate, 1)
     assert json.loads(output) == expected
-    process = Mock(returncode=0, communicate=AsyncMock(return_value=(output.encode(), b"")))
+    stdout = asyncio.StreamReader()
+    stdout.feed_data(output.encode())
+    stdout.feed_eof()
+    process = Mock(returncode=0, stdout=stdout, wait=AsyncMock())
     monkeypatch.setattr(asyncio, "create_subprocess_exec", AsyncMock(return_value=process))
 
     with pytest.raises(transport.CheckError) as error:
@@ -1063,16 +1066,59 @@ async def test_go_consumer_rejects_duplicate_result_keys(
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("extra", [0, 1], ids=["at-limit", "over-limit"])
+async def test_go_consumer_output_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, extra: int
+) -> None:
+    scenario = Scenario.LOST_ACK
+    expected = {"outcome": EXPECTED[scenario]["outcome"]}
+    payload = json.dumps(expected).encode()
+    stdout = asyncio.StreamReader()
+    stdout.feed_data(payload.ljust(transport.MAX_GO_OUTPUT + extra))
+    process = Mock(returncode=None, stdout=stdout, wait=AsyncMock())
+    process.kill.side_effect = stdout.feed_eof
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", AsyncMock(return_value=process))
+
+    if extra:
+        with pytest.raises(transport.CheckError) as error:
+            await transport.run_go(tmp_path / "driver", "", tmp_path / "cert", scenario)
+        assert str(error.value) == "Go consumer output exceeds the size limit"
+        process.kill.assert_called_once_with()
+    else:
+        stdout.feed_eof()
+        process.returncode = 0
+        result = await transport.run_go(tmp_path / "driver", "", tmp_path / "cert", scenario)
+        assert result == expected
+        process.kill.assert_not_called()
+    process.wait.assert_awaited_once_with()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("failure", [OSError(), asyncio.CancelledError()])
+async def test_go_consumer_reaps_child_when_read_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: BaseException
+) -> None:
+    stdout = Mock(readexactly=AsyncMock(side_effect=failure), read=AsyncMock(return_value=b""))
+    process = Mock(returncode=None, stdout=stdout, wait=AsyncMock())
+    process.kill.side_effect = ProcessLookupError
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", AsyncMock(return_value=process))
+
+    with pytest.raises(type(failure)) as error:
+        await transport.run_go(tmp_path / "driver", "", tmp_path / "cert", Scenario.LOST_ACK)
+
+    assert error.value is failure
+    process.kill.assert_called_once_with()
+    process.wait.assert_awaited_once_with()
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize("scenario", [Scenario.REST_TICKS, Scenario.LOST_ACK_RECOVERY])
 async def test_consumer_timeout_kills_and_reaps_child(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scenario: Scenario
 ) -> None:
-    async def communicate() -> tuple[bytes, bytes]:
-        return await asyncio.Future()
-
-    process = Mock(
-        returncode=None, communicate=AsyncMock(side_effect=communicate), wait=AsyncMock()
-    )
+    stdout = asyncio.StreamReader()
+    process = Mock(returncode=None, stdout=stdout, wait=AsyncMock())
+    process.kill.side_effect = stdout.feed_eof
     launch = AsyncMock(return_value=process)
     monkeypatch.setattr(asyncio, "create_subprocess_exec", launch)
     monkeypatch.setattr(transport, "PEER_TIMEOUT", 0)
