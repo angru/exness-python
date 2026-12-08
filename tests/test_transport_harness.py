@@ -234,6 +234,24 @@ def exchange_http(server: transport.WriteServer, request: httpx.Request) -> byte
     return b"".join(call.args[0] for call in connection.sendall.call_args_list)
 
 
+def test_order_with_duplicate_json_key_without_sockets() -> None:
+    wire = transport.WriteWire(Scenario.ACKNOWLEDGED_OPEN, paths=[DISCOVERY_PATH])
+    server = Mock(spec=transport.WriteServer, active=wire)
+    vector = json.loads(transport.VECTOR.read_text(encoding="utf-8"))
+    signer = _Signer(Credentials(vector["api_key"], vector["private_key_hex"]))
+    body = b'{"instrument":"XAUUSD","instrument":"EURUSD","side":"buy","volume":"0.01"}'
+    request = httpx.Request("POST", "https://127.0.0.1" + POSITIONS_PATH, content=body)
+    request.headers.update(
+        signer.request_headers(
+            request.method, POSITIONS_PATH, body=request.content, idempotency_key=wire.key
+        )
+    )
+
+    assert exchange_http(server, request) == b""
+    assert wire.failure == "duplicate JSON key in order"
+    assert wire.receipt is None
+
+
 @pytest.mark.anyio
 @pytest.mark.parametrize(
     ("case", "failure", "posts"),
