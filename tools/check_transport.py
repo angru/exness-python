@@ -106,6 +106,10 @@ class CheckError(Exception):
     """A transport check failure with a diagnostic safe to report."""
 
 
+def _reject_subscription_constant(_constant: str) -> None:
+    raise CheckError("invalid JSON in subscription")
+
+
 def _unique_json_object(
     pairs: list[tuple[str, object]], *, duplicate_message: str = "duplicate JSON key"
 ) -> dict[str, object]:
@@ -261,6 +265,7 @@ class FixtureServer:
                 try:
                     request = json.loads(
                         raw,
+                        parse_constant=_reject_subscription_constant,
                         object_pairs_hook=partial(
                             _unique_json_object,
                             duplicate_message="duplicate JSON key in subscription",
