@@ -879,6 +879,48 @@ def test_signed_websocket_upgrade_requires_discovery(credentials: Credentials) -
     assert wire.paths == [DISCOVERY_PATH, TICKS_PATH]
 
 
+@pytest.mark.parametrize("duplicate", [False, True], ids=["missing", "duplicate"])
+@pytest.mark.parametrize(
+    ("header", "failure"),
+    [
+        ("Upgrade", "stream request missing WebSocket upgrade"),
+        ("exn-data", "missing or duplicate signing header"),
+        ("exn-sign", "missing or duplicate signing header"),
+        ("exn-idempotency-key", "missing or duplicate signing header"),
+    ],
+)
+def test_websocket_upgrade_rejects_missing_or_duplicate_headers(
+    credentials: Credentials, header: str, failure: str, duplicate: bool
+) -> None:
+    script = transport.FixtureServer()
+    script.origin = "https://127.0.0.1"
+    wire = transport.WireTranscript(Scenario.REST_TICKS)
+    script.active = wire
+    ws = Mock(respond=ServerProtocol().reject)
+    signer = _Signer(credentials)
+    discovery = script.process_request(
+        ws, Request(DISCOVERY_PATH, Headers(signer.get_headers(DISCOVERY_PATH)))
+    )
+    assert discovery is not None and discovery.status_code == HTTPStatus.OK
+    assert wire.failure is None
+
+    valid_headers = Headers({**signer.get_headers(TICKS_PATH), "Upgrade": "websocket"})
+    headers = Headers(valid_headers.raw_items())
+    if duplicate:
+        headers[header] = valid_headers[header]
+    else:
+        del headers[header]
+
+    response = script.process_request(ws, Request(TICKS_PATH, headers))
+
+    assert response is not None and response.status_code == HTTPStatus.BAD_REQUEST
+    assert wire.failure == failure
+    assert wire.paths == [DISCOVERY_PATH]
+
+    assert script.process_request(ws, Request(TICKS_PATH, valid_headers)) is None
+    assert wire.paths == [DISCOVERY_PATH, TICKS_PATH]
+
+
 def test_recovery_discovery_requires_verified_post_receipt() -> None:
     script = transport.FixtureServer()
     write = transport.WriteWire(Scenario.LOST_ACK_RECOVERY, post_count=1)
