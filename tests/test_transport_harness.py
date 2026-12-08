@@ -1053,7 +1053,9 @@ async def test_go_consumer_rejects_duplicate_result_keys(
     monkeypatch.setattr(asyncio, "create_subprocess_exec", AsyncMock(return_value=process))
 
     with pytest.raises(transport.CheckError) as error:
-        await transport.run_go(tmp_path / "driver", "https://127.0.0.1", tmp_path / "cert", scenario)
+        await transport.run_go(
+            tmp_path / "driver", "https://127.0.0.1", tmp_path / "cert", scenario
+        )
 
     assert str(error.value) == "Go consumer returned an invalid result"
 
