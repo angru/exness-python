@@ -11,10 +11,10 @@ license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.11"
 dependencies = [
-  "cryptography>=44,<47",
-  "httpx>=0.28,<0.29",
+  "cryptography>=44,<52",
+  "httpx>=0.28,<0.30",
   "pydantic>=2.11,<3",
-  "websockets>=15,<16",
+  "websockets>=15,<18",
 ]
 classifiers = [
   "Development Status :: 3 - Alpha",
@@ -34,7 +34,7 @@ Changelog = "https://github.com/angru/exness-python/blob/main/CHANGELOG.md"
 [dependency-groups]
 dev = [
   "ruff>=0.11",
-  "mypy>=1.15,<2",
+  "mypy>=1.15,<3",
   "pytest>=8.3,<10",
   "pytest-cov>=6,<8",
   "pyyaml>=6,<7",
