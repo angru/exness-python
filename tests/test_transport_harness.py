@@ -181,7 +181,7 @@ async def test_python_scenarios_without_sockets(
             Request(request.url.raw_path.decode("ascii"), Headers(request.headers.multi_items())),
         )
         assert response is not None
-        return httpx.Response(response.status_code, content=response.body)
+        return httpx.Response(response.status_code, content=bytes(response.body))
 
     async with asyncio.TaskGroup() as tasks:
 
@@ -521,7 +521,7 @@ async def test_order_history_request_validation_without_sockets(
                     headers["exn-sign"] = "invalid"
         response = script.process_request(ws, Request(target, headers))
         assert response is not None
-        return httpx.Response(response.status_code, content=response.body)
+        return httpx.Response(response.status_code, content=bytes(response.body))
 
     monkeypatch.setattr(
         httpx, "AsyncHTTPTransport", Mock(return_value=httpx.MockTransport(dispatch))
@@ -1076,7 +1076,7 @@ async def test_signed_account_reads_use_the_fixture_router(credentials: Credenti
         )
         assert response is not None
         assert response.headers["Content-Type"] == "application/json"
-        return httpx.Response(response.status_code, content=response.body)
+        return httpx.Response(response.status_code, content=bytes(response.body))
 
     async with AsyncExnessClient(
         credentials=credentials,

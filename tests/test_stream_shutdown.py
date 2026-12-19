@@ -175,16 +175,19 @@ async def test_completed_handshake_shutdown_race_closes_connection(
     ):
         consumer = asyncio.create_task(anext(stream))
 
-        class ClosingConnect(ticks._NoRedirectConnect):
-            async def __await_impl__(self) -> ClientConnection:
-                connection = await super().__await_impl__()
-                if close_client:
-                    closing.append(asyncio.create_task(client.aclose()))
-                else:
-                    asyncio.get_running_loop().call_soon(consumer.cancel)
-                return connection
+        # websockets 17 renamed the coroutine behind ``await connect(...)``.
+        method = "connect" if hasattr(ticks._NoRedirectConnect, "connect") else "__await_impl__"
+        original = getattr(ticks._NoRedirectConnect, method)
 
-        monkeypatch.setattr(ticks, "_NoRedirectConnect", ClosingConnect)
+        async def closing_connect(self: object) -> ClientConnection:
+            connection: ClientConnection = await original(self)
+            if close_client:
+                closing.append(asyncio.create_task(client.aclose()))
+            else:
+                asyncio.get_running_loop().call_soon(consumer.cancel)
+            return connection
+
+        monkeypatch.setattr(ticks._NoRedirectConnect, method, closing_connect)
         if close_client:
             with pytest.raises(RuntimeError, match="closed"):
                 await asyncio.wait_for(consumer, 3)
